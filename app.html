@@ -1128,7 +1128,7 @@ function toggleDark() {
 function dk(d) { var dt = new Date(d); return dt.getFullYear() + '-' + String(dt.getMonth()+1).padStart(2,'0') + '-' + String(dt.getDate()).padStart(2,'0'); }
 function fmt(d) { if (!d) return '—'; var dt = new Date(d + (d.includes('T') ? '' : 'T00:00:00')); var m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return dt.getDate() + ' ' + m[dt.getMonth()]; }
 function fmtTime(t) { return t ? t.slice(0,5) : '—'; }
-function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 
 // ── PAYROLL / ALBANIAN 2026 TAX ──────────────────────────────────────────────
 // Rules and maths live in ONE place (PAYROLL_CORE, generated from payroll.js) and are identical on the server.
@@ -1579,13 +1579,27 @@ function goNav(page, btn) {
   if (page === 'security') renderSecurity();
 }
 
+// ── SHIFT LOADING ─────────────────────────────────────────────────
+// The whole shift history is downloaded now and then (and after any change); the frequent refresh only asks for
+// the current and previous month and keeps older shifts from memory. This keeps each refresh small as history grows.
+var SHIFTS_FULL_AT = 0, SHIFTS_FULL_EVERY = 5 * 60 * 1000;
+function shiftsRecentFrom() { var d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return dk(d); }
+async function fetchShifts(forceFull) {
+  var full = forceFull || !SHIFTS_FULL_AT || (Date.now() - SHIFTS_FULL_AT > SHIFTS_FULL_EVERY);
+  if (full) { var all = await aGet('/api/shifts?business_id=' + BIZ_ID); SHIFTS_FULL_AT = Date.now(); return all; }
+  var from = shiftsRecentFrom();
+  var recent = await aGet('/api/shifts?business_id=' + BIZ_ID + '&from=' + from);
+  var older = (shfts || []).filter(function (s) { return s.date < from; });
+  return older.concat(recent).sort(function (a, b) { return a.id - b.id; });
+}
+
 // ── DATA ───────────────────────────────────────────────────────────────────
 async function loadAll() {
   try {
     setSy('syncing');
     var r = await Promise.all([
       aGet('/api/employees?business_id=' + BIZ_ID),
-      aGet('/api/shifts?business_id=' + BIZ_ID),
+      fetchShifts(false),
       aGet('/api/leaves?business_id=' + BIZ_ID),
       aGet('/api/deductions?business_id=' + BIZ_ID),
       aGet('/api/schedules?business_id=' + BIZ_ID)
@@ -1600,7 +1614,7 @@ async function loadAll() {
         var fixR = await aPost('/api/shifts/close-stale', { business_id: BIZ_ID });
         if (fixR.closed > 0) {
           // Reload shifts after fix so dashboard is fresh
-          shfts = await aGet('/api/shifts?business_id=' + BIZ_ID);
+          shfts = await fetchShifts(true);
           toast(fixR.closed + ' stuck shift(s) from a previous day were automatically closed', 'warn');
         }
       } catch(e) { /* silent — non-critical */ }
@@ -1867,7 +1881,7 @@ function renderDash() {
 async function reloadShifts() {
   try {
     setSy('syncing');
-    shfts = await aGet('/api/shifts?business_id=' + BIZ_ID);
+    shfts = await fetchShifts(true);
     setSy('ok');
   } catch(e) { setSy('error'); }
 }
@@ -1891,7 +1905,7 @@ function renderCheckin() {
       var clickAction = status==='out' ? "openPinPad("+emp.id+",'checkin')" : status==='in' ? "openPinPad("+emp.id+",'checkout')" : '';
       html += '<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:'+(status==='done'?'default':'pointer')+';border-left:3px solid '+statusColor+';" onclick="'+clickAction+'">' +
         '<div style="display:flex;align-items:center;gap:10px;">' +
-        '<div class="emp-avatar">'+emp.name[0].toUpperCase()+'</div>' +
+        '<div class="emp-avatar">'+esc(emp.name[0].toUpperCase())+'</div>' +
         '<div><div class="emp-name">'+esc(emp.name)+'</div>' +
         '<div style="font-family:var(--mono);font-size:9px;color:var(--text3);">'+statusLabel+(shift&&shift.note?' · <em>'+esc(shift.note)+'</em>':'')+'</div></div></div>' +
         (status==='done' && shift ? '<button class="btn btn-g" style="width:auto;padding:4px 8px;font-size:10px;" onclick="event.stopPropagation();addShiftNote('+shift.id+')">📝</button>' : '') +
@@ -1913,7 +1927,7 @@ async function fixStuckShifts() {
   try {
     setSy('syncing');
     var r = await aPost('/api/shifts/close-stale', { business_id: BIZ_ID });
-    shfts = await aGet('/api/shifts?business_id=' + BIZ_ID);
+    shfts = await fetchShifts(true);
     setSy('ok');
     renderCheckin(); renderDash();
     toast('Closed ' + (r.closed || 0) + ' stuck shift(s)', 'success');
@@ -2063,7 +2077,7 @@ function renderEmps() {
   var html = '';
   if (emps.length === 0) { html = '<div class="empty"><div class="ico">👥</div><p>No employees yet.</p></div>'; }
   else emps.forEach(function(emp) {
-    html += '<div class="emp-item"><div class="emp-avatar">'+emp.name[0]+'</div>' +
+    html += '<div class="emp-item"><div class="emp-avatar">'+esc(emp.name[0])+'</div>' +
       '<div class="emp-info"><div class="emp-name">'+esc(emp.name)+'</div>' +
       '<div class="emp-role-label">'+esc(emp.role||'')+(emp.rate ? ' · L '+parseFloat(emp.rate).toFixed(2)+'/hr' : '')+(emp.phone?' · '+esc(emp.phone):'')+'</div>' +
       (contractNote(emp) ? '<div class="emp-role-label">'+esc(contractNote(emp))+'</div>' : '') + '</div>' +
@@ -2927,7 +2941,7 @@ function renderAnalytics() {
     lateShifts.forEach(function(s) {
       var emp = emps.find(function(e){ return e.id===s.emp_id; });
       lateHtml += '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);">' +
-        '<div><div style="font-weight:600;font-size:13px;">'+(emp?emp.name:'?')+'</div>' +
+        '<div><div style="font-weight:600;font-size:13px;">'+(emp?esc(emp.name):'?')+'</div>' +
         '<div style="font-family:var(--mono);font-size:9px;color:var(--text3);">'+s.date+' · checked in '+s.check_in+'</div></div>' +
         '<span class="badge br">+'+s.late_minutes+'m</span></div>';
     });
@@ -2952,13 +2966,22 @@ function copyPortalLink() {
 // ── TAWK.TO REMOVED ──────────────────────────────────────────────────────────
 
 // ── AUTO REFRESH ──────────────────────────────────────────────────────────────
+var LAST_REFRESH_AT = 0;
+function refreshNow() {
+  if (BIZ_CODE && BIZ_ID && SESSION_TOKEN) {
+    LAST_REFRESH_AT = Date.now();
+    loadAll();
+    loadPlan().then(function(){ renderPlans(); });
+  }
+}
 function startAutoRefresh() {
   setInterval(function() {
-    if (BIZ_CODE && BIZ_ID && SESSION_TOKEN) {
-      loadAll();
-      loadPlan().then(function(){ renderPlans(); });
-    }
-  }, 15000); // every 15 seconds
+    if (document.hidden) return;   // a tab nobody is looking at does not poll the server
+    refreshNow();
+  }, 20000); // every 20 seconds while the tab is visible
+  document.addEventListener('visibilitychange', function() {
+    if (!document.hidden && Date.now() - LAST_REFRESH_AT > 10000) refreshNow();   // catch up as soon as the tab is seen again
+  });
 }
 
 // ── INIT ──────────────────────────────────────────────────────────────────────
