@@ -169,6 +169,8 @@ async function doLogin() {
     var r = await fetch(API + '/api/admin/businesses', {
       headers: { 'x-admin-key': key }
     });
+    if (r.status === 429) { err.textContent = 'Too many failed attempts from this connection. Wait 15 minutes, then try again.'; return; }
+    if (r.status >= 500) { err.textContent = 'The server is not ready (HTTP ' + r.status + '). Wait a minute and try again.'; return; }
     if (!r.ok) { err.textContent = 'Invalid admin key'; return; }
     ADMIN_KEY = key;
     sessionStorage.setItem('shq_admin_key', key);
